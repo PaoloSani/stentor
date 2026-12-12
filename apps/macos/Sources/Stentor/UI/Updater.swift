@@ -1,19 +1,18 @@
 import AppKit
 import Foundation
+import PSUpdateKitUI
 import SwiftUI
 
-/// Manual "Check for Updates": asks GitHub for the latest Stentor release and compares versions.
-/// Only runs when the user clicks the button; nothing is sent besides the request itself.
+/// Updates through PSUpdateKit (third_party/ps-update-kit, the updater shared by Paolo's Mac
+/// apps): once a day Stentor looks for a newer GitHub release (through the `gh` command signed
+/// in on the Mac) and downloads its installer in the background. "Restart & Update" checks it
+/// against the release's SHA256SUMS, installs it (one password prompt, no Installer window)
+/// and opens Stentor again. A release carries `Stentor-<version>.pkg` and `SHA256SUMS`
+/// (see README, "Release checklist").
 @MainActor
-final class UpdateChecker: ObservableObject {
-    enum State: Equatable {
-        case idle, checking, upToDate(String), available(version: String, page: URL, dmg: URL?), failed(String)
-    }
-
-    static let latestAPI = URL(string: "https://api.github.com/repos/PaoloSani/stentor/releases/latest")!
+enum Updates {
+    static let repo = "PaoloSani/stentor"
     static let releasesPage = URL(string: "https://github.com/PaoloSani/stentor/releases/latest")!
-
-    @Published private(set) var state: State = .idle
 
     /// Version of the running app (from Info.plist; "dev" for unbundled builds).
     static var currentVersion: String {
@@ -21,58 +20,35 @@ final class UpdateChecker: ObservableObject {
         return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
-    private struct Release: Decodable {
-        struct Asset: Decodable { let name: String; let browser_download_url: URL }
-        let tag_name: String
-        let html_url: URL
-        let assets: [Asset]
-    }
+    /// A "dev" build (not from the installer) never updates itself.
+    static var updatable: Bool { currentVersion != "dev" }
 
-    func check() {
-        guard state != .checking else { return }
-        state = .checking
-        let api = ProcessInfo.processInfo.environment["STENTOR_UPDATE_API"].flatMap(URL.init(string:)) ?? UpdateChecker.latestAPI // tests
-        var req = URLRequest(url: api, timeoutInterval: 15)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Stentor/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        Task {
-            do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-                let rel = try JSONDecoder().decode(Release.self, from: data)
-                let latest = rel.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-                if UpdateChecker.isNewer(latest, than: UpdateChecker.currentVersion) {
-                    let dmg = rel.assets.first { $0.name.lowercased().hasSuffix(".dmg") }?.browser_download_url
-                    state = .available(version: latest, page: rel.html_url, dmg: dmg)
-                } else {
-                    state = .upToDate(UpdateChecker.currentVersion)
-                }
-            } catch {
-                state = .failed("Couldn't reach GitHub. Check your connection and try again.")
+    static let model: PSUpdateModel = {
+        let config = PSUpdateConfig.gitHubPackage(withName: "Stentor", version: updatable ? currentVersion : "0",
+                                                  repo: repo, tagPrefix: "v")
+        config.relaunchPath = "/Applications/Stentor.app" // where the installer puts it
+        config.canInstallNow = {
+            MainActor.assumeIsolated {
+                (AppDelegate.shared?.project?.processing ?? false) ? "the enhancement finishes" : nil
             }
         }
-    }
+        return PSUpdateModel(config: config)
+    }()
 
-    /// Semantic-version comparison ("0.10.0" > "0.9.2"); a "dev" build is never out of date.
-    static func isNewer(_ a: String, than b: String) -> Bool {
-        guard b != "dev" else { return false }
-        let pa = a.split(separator: ".").map { Int($0) ?? 0 }, pb = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(pa.count, pb.count) {
-            let x = i < pa.count ? pa[i] : 0, y = i < pb.count ? pb[i] : 0
-            if x != y { return x > y }
-        }
-        return false
+    /// At launch: once a day at most.
+    static func checkIfDue() {
+        if updatable { model.checkIfDue() }
     }
 }
 
 /// "Version x.y.z · Check for Updates" line of the about card, with the result inline.
 struct UpdateRow: View {
-    @ObservedObject var updates: UpdateChecker
+    var updates: PSUpdateModel = Updates.model
 
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Text("Version \(UpdateChecker.currentVersion)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.muted)
+                Text("Version \(Updates.currentVersion)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.muted)
                 Text("·").foregroundStyle(Theme.muted)
                 Button { updates.check() } label: {
                     HStack(spacing: 4) {
@@ -84,25 +60,30 @@ struct UpdateRow: View {
                     .foregroundStyle(Theme.speech)
                 }
                 .buttonStyle(.plain)
-                .disabled(updates.state == .checking)
-                .help("Looks up the latest release on GitHub")
+                .disabled(updates.isBusy || !Updates.updatable)
+                .help(Updates.updatable ? "Looks up the latest release on GitHub" : "A development build does not update itself")
             }
             switch updates.state {
-            case .upToDate(let v):
-                Label("Stentor \(v) is the latest version.", systemImage: "checkmark.circle.fill")
+            case .upToDate:
+                Label("Stentor \(Updates.currentVersion) is the latest version.", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 11)).foregroundStyle(Theme.speech)
-            case .available(let v, let page, let dmg):
+            case .available, .ready:
                 VStack(spacing: 6) {
-                    Text("Stentor \(v) is available.").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Stentor \(updates.latestVersion ?? "") is available.").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text)
                     HStack(spacing: 8) {
-                        Button("Download \(v)") { NSWorkspace.shared.open(dmg ?? page) }.buttonStyle(PillStyle(active: true))
-                        Button("What's new") { NSWorkspace.shared.open(page) }.buttonStyle(PillStyle())
+                        Button("Restart & Update") { updates.install() }.buttonStyle(PillStyle(active: true))
+                        Button("What's new") { updates.openNotes() }.buttonStyle(PillStyle())
                     }
-                    Text("Open the downloaded DMG and run the installer: it replaces this version and keeps your settings.")
+                    Text("Installs the new version (your password once) and opens Stentor again. Your settings stay.")
                         .font(.system(size: 10)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 260)
                 }
-            case .failed(let msg):
-                Text(msg).font(.system(size: 10.5)).foregroundStyle(Theme.danger)
+            case .downloading, .waiting, .installing, .installed:
+                if let line = updates.statusLine {
+                    Text(line).font(.system(size: 10.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 260)
+                }
+            case .failed:
+                Text(updates.message ?? "The update didn't work.").font(.system(size: 10.5)).foregroundStyle(Theme.danger)
+                    .multilineTextAlignment(.center).frame(maxWidth: 260)
             default:
                 EmptyView()
             }

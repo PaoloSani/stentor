@@ -1,3 +1,4 @@
+import PSUpdateKitUI
 import SwiftUI
 
 @main
@@ -14,6 +15,10 @@ struct StentorApp: App {
         Window("Stentor", id: "main") {
             ContentView(project: project)
                 .onAppear { delegate.project = project }
+                // A newer version, downloaded in the background: Restart & Update (PSUpdateKit).
+                .overlay(alignment: .top) {
+                    PSUpdateBar(model: Updates.model).frame(maxWidth: 560).padding(.top, 40)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 640)
@@ -60,7 +65,7 @@ struct StentorApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Send Feedback…") { NSWorkspace.shared.open(Links.feedback) }
-                Button("Check for Updates…") { NSWorkspace.shared.open(UpdateChecker.releasesPage) }
+                Button("Check for Updates…") { Updates.model.check() }.disabled(!Updates.updatable)
                 Button("Report an Issue on GitHub…") { NSWorkspace.shared.open(Links.githubIssues) }
                 Divider()
                 Button("Show Tour") { project.startTour() }
@@ -77,12 +82,21 @@ struct StentorApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static weak var shared: AppDelegate?
     var project: Project?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            AppDelegate.shared = self
+            Updates.checkIfDue()
+        }
         NSApp.appearance = AppearanceMode.current.nsAppearance
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+    /// An update left for the quit ("On Quit") installs first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { Updates.model.terminateReply(sender) }
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         if let url = urls.first { Task { @MainActor in self.project?.open(url) } }
