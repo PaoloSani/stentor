@@ -1,3 +1,4 @@
+import PSUpdateKitUI
 import AppKit
 import SwiftUI
 import Foundation
@@ -56,11 +57,11 @@ enum SelfTest {
         }
         if args.count >= 2, args[1] == "--check-updates" {
             MainActor.assumeIsolated {
-                let u = UpdateChecker()
+                let u = Updates.model
                 u.check()
                 let end = Date().addingTimeInterval(20)
-                while u.state == .checking && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
-                print("running \(UpdateChecker.currentVersion): \(u.state)")
+                while (u.state == .idle || u.state == .checking) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+                print("running \(Updates.currentVersion): state \(u.state.rawValue), \(u.statusLine ?? u.message ?? "-")")
             }
             exit(0)
         }

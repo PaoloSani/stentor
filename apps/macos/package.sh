@@ -2,7 +2,8 @@
 # Build the distributable "Stentor-<version>.dmg": a disk image with a guided installer
 # (Welcome -> License -> Destination -> Install -> Summary), plugin-style.
 #
-#   ./package.sh            # -> build/Stentor-<VERSION>.dmg (version from the repository's VERSION file)
+#   ./package.sh            # -> build/Stentor-<VERSION>.dmg (version from the repository's VERSION file),
+#                           #    build/Stentor-<VERSION>.pkg + build/SHA256SUMS for the in-app updater
 #
 # The DMG ships without the Core ML models: Stentor downloads them on first launch (release asset "models-1").
 # Unsigned build: see README for Gatekeeper; set SIGN_APP / SIGN_PKG to Developer ID identities to sign.
@@ -41,6 +42,12 @@ SIGN_ARGS=()
 [[ -n "${SIGN_PKG:-}" ]] && SIGN_ARGS=(--sign "$SIGN_PKG")
 productbuild --distribution "$OUT/Distribution.xml" --resources Installer/resources --package-path "$OUT" \
              "${SIGN_ARGS[@]}" "$OUT/Install Stentor.pkg" >/dev/null
+
+echo "==> Update package"
+# The in-app updater (third_party/ps-update-kit) installs this .pkg from the GitHub release,
+# only when it matches SHA256SUMS: attach both to the release.
+cp "$OUT/Install Stentor.pkg" "$OUT/Stentor-$VERSION.pkg"
+(cd "$OUT" && shasum -a 256 "Stentor-$VERSION.pkg" > SHA256SUMS)
 
 echo "==> Disk image"
 rm -rf "$DMGDIR" && mkdir -p "$DMGDIR/.background"

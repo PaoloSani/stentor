@@ -47,7 +47,7 @@ Sources/Stentor/
     ContentView.swift    window layout (header, editor, island, overlays), drag & drop
     Project.swift        document state: regions, undo, playback, incremental rendering, export
     ModelSetupView.swift first-launch card that downloads the voice model
-    Updater.swift        Check for Updates (GitHub releases/latest)
+    Updater.swift        in-app updates (ps-update-kit): daily check, Restart & Update
     EditorView.swift     waveform / spectrogram canvas, region editing (NSView events), playhead
     ControlBar.swift     floating control island and overview strip
     Header.swift         wordmark, about card, settings panel
@@ -73,7 +73,7 @@ $B --logic in.wav                  # region editing rules, undo/redo, looped pla
 $B --incremental in.wav            # per-region re-rendering leaves untouched regions bit-identical
 $B --export-regions in.wav outdir/ # one WAV per region + CSV (add source-rate for the input sample rate)
 $B --install-models                # run the model installer (STENTOR_MODELS_URL / STENTOR_MODELS_DEST override)
-$B --check-updates                 # query the latest release (STENTOR_VERSION_OVERRIDE / STENTOR_UPDATE_API override)
+$B --check-updates                 # query the latest release (STENTOR_VERSION_OVERRIDE; PS_UPDATE_FEED=folder reads a local one)
 $B --tips                          # tooltips are suppressed under modal cards
 $B --snapshot in.wav out.png spec enhanced zoom=0-25 theme=light scale=1.25 [setup|about|toast|tour=N]   # render the UI to PNG
 ```
@@ -81,12 +81,15 @@ $B --snapshot in.wav out.png spec enhanced zoom=0-25 theme=light scale=1.25 [set
 ## Packaging
 
 ```bash
-./package.sh                   # build/Stentor-<version>.dmg; the version comes from the repository's VERSION file
+./package.sh                   # build/Stentor-<version>.dmg, .pkg and SHA256SUMS; the version comes from the repository's VERSION file
 ```
 
 Release checklist: bump `VERSION` (repository root), run `./package.sh`, add a CHANGELOG entry, then
-`gh release create v<version> apps/macos/build/Stentor-<version>.dmg --title "Stentor <version>" --notes-file …`. Installed apps find it through
-**Check for Updates** (GitHub `releases/latest`, so the repository must be public). The installer's `preinstall`
+`gh release create v<version> apps/macos/build/Stentor-<version>.dmg apps/macos/build/Stentor-<version>.pkg apps/macos/build/SHA256SUMS --title "Stentor <version>" --notes-file …`.
+Installed apps update themselves through [ps-update-kit](https://github.com/PaoloSani/ps-update-kit) (the
+private submodule in `third_party/ps-update-kit`: clone with `--recurse-submodules`): once a day they look for a
+newer `v*` release with the `gh` command signed in on the Mac, download the `.pkg` in the background, check it
+against `SHA256SUMS`, install it on **Restart & Update** (one password prompt) and open Stentor again. The installer's `preinstall`
 script removes the previous `Stentor.app`, so upgrades are clean; if that app still carries the models (0.2.0 and
 earlier), it first moves them to the user's `~/Library/Application Support/Stentor/Models`.
 

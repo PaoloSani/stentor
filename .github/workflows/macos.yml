@@ -1,0 +1,33 @@
+# Builds the macOS app (apps/macos) on a GitHub Mac, so a change that breaks it shows up
+# before a release. Releases are still made by hand (apps/macos/README.md, "Packaging").
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/macos/**", "third_party/**", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["apps/macos/**", "third_party/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The updater is a private submodule: read it with PS_UPDATE_KIT_TOKEN
+      # (a fine-grained token, Contents read-only on PaoloSani/ps-update-kit).
+      - name: Pinned ps-update-kit commit
+        id: kit
+        run: echo "sha=$(git rev-parse HEAD:third_party/ps-update-kit)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: PaoloSani/ps-update-kit
+          ref: ${{ steps.kit.outputs.sha }}
+          token: ${{ secrets.PS_UPDATE_KIT_TOKEN }}
+          path: third_party/ps-update-kit
+
+      - name: Build
+        working-directory: apps/macos
+        run: swift build -c release
